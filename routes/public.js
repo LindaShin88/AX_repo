@@ -162,7 +162,7 @@ router.get('/g/:code', (req, res) => {
   `).get(req.params.code);
   if (!meeting) return res.status(404).render('public/error', { message: '유효하지 않은 링크입니다.' });
 
-  const members = db.prepare(`SELECT id, name, type, role, affiliation FROM members WHERE committee_id = ? ORDER BY id`).all(meeting.committee_id);
+  const members = db.prepare(`SELECT id, name, type, role, affiliation FROM members WHERE committee_id = ? ORDER BY sort_order IS NULL, sort_order, type, id`).all(meeting.committee_id);
   const tokenRows = db.prepare(`SELECT member_id, token FROM member_tokens WHERE meeting_id = ? AND purpose = 'availability'`).all(meeting.id);
   const tokenByMember = {};
   tokenRows.forEach(t => { tokenByMember[t.member_id] = t.token; });

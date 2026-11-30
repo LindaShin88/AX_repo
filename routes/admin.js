@@ -374,7 +374,7 @@ router.get('/committees/:id', (req, res) => {
   const committee = db.prepare('SELECT * FROM committees WHERE id = ? AND operator_id = ?')
     .get(req.params.id, req.session.operatorId);
   if (!committee) return res.status(404).send('Not found');
-  const members = db.prepare('SELECT * FROM members WHERE committee_id = ? ORDER BY type, id').all(committee.id);
+  const members = db.prepare('SELECT * FROM members WHERE committee_id = ? ORDER BY sort_order IS NULL, sort_order, type, id').all(committee.id);
   const meetings = db.prepare(`
     SELECT mt.*,
            (SELECT COUNT(*) FROM meeting_slots ms WHERE ms.meeting_id = mt.id) AS slot_count,
@@ -639,6 +639,27 @@ router.post('/committees/:id/members', async (req, res) => {
 router.post('/committees/:id/members/:memberId/delete', (req, res) => {
   db.prepare('DELETE FROM members WHERE id = ? AND committee_id = ?').run(req.params.memberId, req.params.id);
   res.redirect(`/admin/committees/${req.params.id}`);
+});
+
+// 위원 표시 순서 저장(운영자가 ▲▼로 바꾼 순서). 투표·결과 화면 모두 이 순서를 따른다.
+router.post('/committees/:id/members/reorder', (req, res) => {
+  const committee = db.prepare('SELECT id FROM committees WHERE id = ? AND operator_id = ?')
+    .get(req.params.id, req.session.operatorId);
+  if (!committee) return res.status(404).json({ ok: false, error: 'not-found' });
+  let order = req.body.order;
+  if (typeof order === 'string') { try { order = JSON.parse(order); } catch (e) { order = null; } }
+  if (!Array.isArray(order)) return res.json({ ok: false, error: 'bad-order' });
+  // 전달된 id는 반드시 이 위원회 소속이어야 함(남의 위원 번호 섞여 들어와도 무시)
+  const valid = new Set(db.prepare('SELECT id FROM members WHERE committee_id = ?').all(committee.id).map(r => r.id));
+  const upd = db.prepare('UPDATE members SET sort_order = ? WHERE id = ? AND committee_id = ?');
+  let i = 0;
+  for (const raw of order) {
+    const mid = parseInt(raw, 10);
+    if (!valid.has(mid)) continue;
+    upd.run(i, mid, committee.id);
+    i += 1;
+  }
+  res.json({ ok: true, updated: i });
 });
 
 router.post('/committees/:id/members/:memberId/edit', (req, res) => {
@@ -1160,7 +1181,7 @@ router.get('/meetings/:id', (req, res) => {
     meeting.uploaded_minutes_original_name = decodeOriginalName(meeting.uploaded_minutes_original_name);
   }
   const slots = db.prepare('SELECT * FROM meeting_slots WHERE meeting_id = ? ORDER BY start_time').all(meeting.id);
-  const members = db.prepare('SELECT * FROM members WHERE committee_id = ?').all(meeting.committee_id);
+  const members = db.prepare('SELECT * FROM members WHERE committee_id = ? ORDER BY sort_order IS NULL, sort_order, type, id').all(meeting.committee_id);
   const responses = db.prepare(`
     SELECT sr.*, ms.start_time, ms.end_time FROM slot_responses sr
     JOIN meeting_slots ms ON ms.id = sr.slot_id WHERE ms.meeting_id = ?
@@ -1398,7 +1419,7 @@ router.post('/meetings/:id/confirm', async (req, res) => {
   if (!slot) return res.status(400).send('Invalid slot');
   db.prepare(`UPDATE meetings SET status = 'confirmed', confirmed_slot_id = ?, confirmed_at = CURRENT_TIMESTAMP WHERE id = ?`)
     .run(slot.id, meeting.id);
-  const members = db.prepare('SELECT * FROM members WHERE committee_id = ?').all(meeting.committee_id);
+  const members = db.prepare('SELECT * FROM members WHERE committee_id = ? ORDER BY sort_order IS NULL, sort_order, type, id').all(meeting.committee_id);
   for (const m of members) {
     await notify.sendMeetingConfirmed(meeting, m, slot);
   }
@@ -1627,7 +1648,7 @@ router.post('/meetings/:id/request-signatures', async (req, res) => {
     JOIN committees c ON c.id = mt.committee_id WHERE mt.id = ? AND c.operator_id = ?
   `).get(req.params.id, req.session.operatorId);
   if (!meeting) return res.status(404).send('Not found');
-  const members = db.prepare('SELECT * FROM members WHERE committee_id = ?').all(meeting.committee_id);
+  const members = db.prepare('SELECT * FROM members WHERE committee_id = ? ORDER BY sort_order IS NULL, sort_order, type, id').all(meeting.committee_id);
   const baseUrl = mailer.getPublicBaseUrl() || `${req.protocol}://${req.get('host')}`;
   const insertToken = db.prepare(`
     INSERT INTO member_tokens (member_id, meeting_id, token, purpose) VALUES (?, ?, ?, 'signature')
@@ -1704,7 +1725,7 @@ router.post('/meetings/:id/generate-pdf', async (req, res) => {
   if (!meeting) return res.status(404).send('Not found');
   const committee = db.prepare('SELECT * FROM committees WHERE id = ?').get(meeting.committee_id);
   const slot = meeting.confirmed_slot_id ? db.prepare('SELECT * FROM meeting_slots WHERE id = ?').get(meeting.confirmed_slot_id) : null;
-  const members = db.prepare('SELECT * FROM members WHERE committee_id = ?').all(meeting.committee_id);
+  const members = db.prepare('SELECT * FROM members WHERE committee_id = ? ORDER BY sort_order IS NULL, sort_order, type, id').all(meeting.committee_id);
   const signatures = db.prepare('SELECT * FROM signatures WHERE meeting_id = ?').all(meeting.id);
   const outDir = path.join(__dirname, '..', 'data', 'pdfs');
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });

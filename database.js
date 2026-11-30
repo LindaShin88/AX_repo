@@ -232,6 +232,7 @@ ensureColumn('meetings', 'group_token', 'TEXT'); // 공유 투표 링크용 짧�
 ensureColumn('meetings', 'signature_targets', 'TEXT'); // 공통 서명 링크에 보일 대상(선택한 member id JSON 배열)
 ensureColumn('directory', 'gubun', 'TEXT'); // 교원/직원 구분(엑셀 '구분' 열)
 ensureColumn('meeting_slots', 'label', 'TEXT'); // 직접 입력 시 날짜별 메모(예: "교원인사위 종료 이후") — 투표 화면에 표시
+ensureColumn('members', 'sort_order', 'INTEGER'); // 운영자가 지정하는 위원 표시 순서(작을수록 위). NULL이면 기존 기본순서
 
 function migrateMemberTypes() {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='members'").get();

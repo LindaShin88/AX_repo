@@ -125,18 +125,26 @@
       <% } %>
 
       <% if (members.length > 0) { %>
+      <div class="flex items-center justify-between mb-2">
+        <p class="text-xs text-slate-500">⬆⬇ 화살표로 순서를 바꾸면 <strong>투표·결과 화면</strong>에 그 순서대로 나와요(직급 높은 분을 위로).</p>
+        <span id="reorder-status" class="text-xs text-emerald-600 opacity-0 transition-opacity">저장됨 ✓</span>
+      </div>
       <div class="overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="text-xs text-slate-500 border-b">
-            <tr><th class="py-2 text-left">이름</th><th class="text-left">구분</th><th class="text-left">소속/직책</th><th class="text-left">연락처</th><th></th></tr>
+            <tr><th class="text-center" style="width:3.5rem">순서</th><th class="py-2 text-left">이름</th><th class="text-left">구분</th><th class="text-left">소속/직책</th><th class="text-left">연락처</th><th></th></tr>
           </thead>
-          <tbody>
+          <tbody id="member-tbody">
             <% members.forEach(m => { %>
               <% let ttCount = 0; if (m.timetable_cache) { try { ttCount = (JSON.parse(m.timetable_cache)||[]).length; } catch(e){} } %>
               <% let ttMeta = null; if (m.timetable_meta) { try { ttMeta = JSON.parse(m.timetable_meta); } catch(e){} } %>
               <% const multiMajor = ttMeta && (ttMeta.matchedMajors||[]).length > 1; %>
               <% const isEdited = locals.editedMemberId === m.id; %>
               <tr class="border-b last:border-b-0 <%= isEdited ? 'bg-emerald-50' : '' %>" data-member-id="<%= m.id %>">
+                <td class="text-center whitespace-nowrap">
+                  <button type="button" onclick="moveMember(this,-1)" title="위로" class="text-slate-400 hover:text-indigo-600 px-1 leading-none text-sm">▲</button>
+                  <button type="button" onclick="moveMember(this,1)" title="아래로" class="text-slate-400 hover:text-indigo-600 px-1 leading-none text-sm">▼</button>
+                </td>
                 <td class="py-2 font-medium"><%= m.name %><% if (m.sabun) { %><span class="text-xs text-slate-400 ml-1">#<%= m.sabun %></span><% } %></td>
                 <td><span class="badge <%= TYPE_BADGE[m.type] || 'badge-violet' %>"><%= TYPE_LABEL[m.type] || m.type %></span></td>
                 <td class="text-slate-600 text-xs"><%= [m.affiliation, m.role].filter(Boolean).join(' / ') %></td>
@@ -260,6 +268,47 @@
           function closeMemberEdit() {
             document.getElementById('member-edit-backdrop').classList.add('hidden');
             document.getElementById('member-edit-modal').classList.add('hidden');
+          }
+
+          // ── 위원 순서 바꾸기(▲▼) → 바뀐 즉시 서버에 저장 ──
+          let _reorderTimer = null;
+          function moveMember(btn, dir) {
+            const row = btn.closest('tr');
+            const tbody = document.getElementById('member-tbody');
+            if (!row || !tbody) return;
+            if (dir < 0 && row.previousElementSibling) {
+              tbody.insertBefore(row, row.previousElementSibling);
+            } else if (dir > 0 && row.nextElementSibling) {
+              tbody.insertBefore(row.nextElementSibling, row);
+            } else {
+              return; // 맨 위/아래면 더 못 감
+            }
+            row.classList.add('bg-indigo-50');
+            setTimeout(() => row.classList.remove('bg-indigo-50'), 600);
+            clearTimeout(_reorderTimer);
+            _reorderTimer = setTimeout(saveMemberOrder, 500);
+          }
+          async function saveMemberOrder() {
+            const ids = [...document.querySelectorAll('#member-tbody tr[data-member-id]')]
+              .map(tr => parseInt(tr.getAttribute('data-member-id'), 10)).filter(Boolean);
+            const status = document.getElementById('reorder-status');
+            try {
+              const r = await fetch('/admin/committees/<%= committee.id %>/members/reorder', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order: ids }),
+              });
+              const j = await r.json();
+              if (status) {
+                status.textContent = j.ok ? '순서 저장됨 ✓' : '저장 실패 — 새로고침 후 다시';
+                status.classList.toggle('text-rose-600', !j.ok);
+                status.classList.toggle('text-emerald-600', !!j.ok);
+                status.style.opacity = '1';
+                setTimeout(() => { status.style.opacity = '0'; }, 2000);
+              }
+            } catch (e) {
+              if (status) { status.textContent = '저장 실패 — 인터넷 확인'; status.classList.add('text-rose-600'); status.style.opacity = '1'; }
+            }
           }
         </script>
 
