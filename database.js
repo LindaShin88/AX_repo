@@ -5,6 +5,25 @@ const fs = require('fs');
 const DB_DIR = path.join(__dirname, 'data');
 if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
 
+// startup 중 순간적 Turso 연결끊김에도 프로세스가 죽지 않도록 쓰는 동기 유틸.
+function sleepSync(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (e) {}
+}
+// 부팅 시 원격 쓰기(스키마/마이그레이션)를 감싼다: 실패해도 서버는 뜨게 하고, 순간 블립은 재시도로 자가치유.
+// (읽기는 로컬 복제본이라 안전 — 원격 쓰기만 끊김 영향. '사소한 DB 블립이 프로세스를 죽이던 구조' 방지)
+function safeStartup(label, fn, retries = 2) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try { fn(); return true; }
+    catch (e) {
+      const last = attempt === retries;
+      console.error(`[db] startup '${label}' ${last ? '실패(계속 진행)' : '재시도 ' + (attempt + 1)}:`, e && e.message);
+      if (last) return false;
+      sleepSync(400 * (attempt + 1));
+    }
+  }
+  return false;
+}
+
 const DB_FILE = path.join(DB_DIR, 'committee.db');
 const TURSO_URL = process.env.TURSO_DATABASE_URL;
 const TURSO_TOKEN = process.env.TURSO_AUTH_TOKEN;
@@ -19,13 +38,8 @@ if (TURSO_URL) {
     authToken: TURSO_TOKEN,
     syncInterval: 60,
   });
-  try {
-    db.sync();
-    db.__syncFailed = false;
-  } catch (e) {
-    db.__syncFailed = true;
-    console.error('[db] 초기 동기화 실패:', e.message);
-  }
+  // 초기 동기화: 순간 끊김이면 몇 번 재시도(복제본을 최신으로 맞춰 이후 스키마 작업 실패 확률을 낮춤).
+  db.__syncFailed = !safeStartup('sync', () => db.sync(), 3);
   db.__cloudMode = true;
   console.log('[db] Turso 클라우드 연결됨 (임베디드 복제) — 데이터가 영구 보존됩니다');
 } else {
@@ -192,7 +206,8 @@ CREATE INDEX IF NOT EXISTS idx_directory_name ON directory(name);
 CREATE INDEX IF NOT EXISTS idx_directory_name_norm ON directory(name_norm);
 `;
 
-db.exec(schema);
+// 스키마는 전부 CREATE TABLE/INDEX IF NOT EXISTS라 몇 번 돌려도 안전 → 블립 시 재시도.
+safeStartup('schema', () => db.exec(schema), 2);
 
 function ensureColumn(table, column, def) {
   // Turso 임베디드 복제본: 읽기(PRAGMA)=로컬, 쓰기(ALTER)=원격.
@@ -282,6 +297,7 @@ function migrateMemberTypes() {
   `);
   console.log('[db migration] members.type CHECK constraint relaxed to (faculty/staff/student/external).');
 }
-migrateMemberTypes();
+// 이 마이그레이션은 보통 no-op(이미 완료)이지만, 혹시 실행 중 블립이 나도 부팅은 지켜준다.
+safeStartup('migrateMemberTypes', migrateMemberTypes, 1);
 
 module.exports = db;

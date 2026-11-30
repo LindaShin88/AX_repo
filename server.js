@@ -87,6 +87,16 @@ app.use((err, req, res, next) => {
   res.status(500).render('public/error', { message: '서버 오류가 발생했습니다: ' + err.message });
 });
 
+// 마지막 안전망: Express 바깥(백그라운드 워커·타이머·DB 콜백 등)에서 처리 안 된 에러가 나도
+// 프로세스를 죽이지 않고 로그만 남긴다. (Turso 순간 끊김 같은 블립이 서버 전체를 내려 502가 되던 구조 방지)
+// Render가 어차피 재시작하지만, 죽었다 켜지는 사이 사용자는 502를 본다 → 살아있게 유지하는 쪽이 낫다.
+process.on('unhandledRejection', (reason) => {
+  console.error('[safety] 처리되지 않은 Promise 거부(무시하고 계속):', reason && reason.message || reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[safety] 처리되지 않은 예외(무시하고 계속):', err && err.stack || err);
+});
+
 app.listen(PORT, () => {
   console.log(`▶ 위원회 자동화 플랫폼이 http://localhost:${PORT} 에서 실행중`);
   startEscalationWorker(`http://localhost:${PORT}`);
