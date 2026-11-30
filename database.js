@@ -195,9 +195,18 @@ CREATE INDEX IF NOT EXISTS idx_directory_name_norm ON directory(name_norm);
 db.exec(schema);
 
 function ensureColumn(table, column, def) {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
-  if (!cols.find(c => c.name === column)) {
+  // Turso 임베디드 복제본: 읽기(PRAGMA)=로컬, 쓰기(ALTER)=원격.
+  // 원격엔 이미 컬럼이 있는데 로컬 복제본이 아직 반영 못 하면 ALTER가 "duplicate column"으로
+  // throw → startup에서 프로세스가 죽어 502 무한 재시작이 된다. 순간 연결끊김도 마찬가지.
+  // 컬럼 추가 실패로 서버 전체가 죽지 않도록 반드시 감싼다(사소한 DB 블립이 프로세스를 죽이던 구조 방지).
+  try {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (cols.find(c => c.name === column)) return;
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+  } catch (e) {
+    if (!/duplicate column/i.test(e && e.message || '')) {
+      console.warn(`[db] ensureColumn(${table}.${column}) 건너뜀:`, e && e.message);
+    }
   }
 }
 ensureColumn('meetings', 'schedule_constraints', 'TEXT');
